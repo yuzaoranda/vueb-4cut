@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>VUEB 네컷 만들기</title>
+<style>
+:root{--bg:#f4f4f6;--card:#fff;--ink:#1d1d22;--sub:#8b8b96;--line:#e6e6ea;--accent:#ff6a2b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Apple SD Gothic Neo","Pretendard",sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;overflow:hidden}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;padding:20px;min-width:0;position:relative}
+#wrap{position:relative;box-shadow:0 10px 40px rgba(0,0,0,.12);border-radius:6px;overflow:hidden;background:repeating-conic-gradient(#e9e9ee 0 25%,#fff 0 50%) 0 0/24px 24px}
+#wrap canvas{display:block;position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}
+#ui{cursor:default}
+aside{width:300px;background:var(--card);border-left:1px solid var(--line);overflow-y:auto;padding:22px 20px;display:flex;flex-direction:column;gap:24px}
+h1{font-size:17px;font-weight:800;letter-spacing:-.2px}
+h2{font-size:12px;font-weight:700;color:var(--sub);margin-bottom:10px;letter-spacing:.2px}
+.chars{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.chars button{border:2px solid transparent;border-radius:8px;overflow:hidden;background:#eee;cursor:pointer;padding:0;aspect-ratio:2/3}
+.chars button img{width:100%;height:100%;object-fit:cover;display:block}
+.chars button.on{border-color:var(--ink)}
+.cuts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:9px 0;font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:var(--ink)}
+.btn:hover{background:#f6f6f8}
+.btn.dark{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.dark:hover{background:#000}
+.btn:disabled{opacity:.35;cursor:default}
+.btn.red{background:#ef3b3b;color:#fff;border-color:#ef3b3b}
+.btn.red:hover{background:#d92c2c}
+.hint{font-size:12px;color:var(--sub);line-height:1.55;margin-top:8px}
+.stk{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.stk button{background:#f6f6f8;border:0;border-radius:8px;aspect-ratio:1;cursor:pointer;padding:6px}
+.stk button img{width:100%;height:100%;object-fit:contain}
+.row{display:flex;gap:6px}
+.row .btn{flex:1}
+.color{display:flex;align-items:center;gap:10px;font-size:13px}
+.color input[type=color]{width:34px;height:34px;border:1px solid var(--line);border-radius:8px;padding:2px;background:#fff;cursor:pointer}
+.color label{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--sub)}
+input[type=range]{width:100%}
+#sel.off{opacity:.35;pointer-events:none}
+#drop{position:absolute;inset:0;background:rgba(255,106,43,.08);border:3px dashed var(--accent);display:none;pointer-events:none}
+@media (max-width:820px){body{flex-direction:column;height:auto;overflow:auto}aside{width:100%;border-left:0;border-top:1px solid var(--line)}#stage{padding:12px}}
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="cv"></canvas><canvas id="ui"></canvas><div id="drop"></div></div></div>
+<aside>
+  <h1>VUEB 네컷 만들기</h1>
+  <section><h2>프레임</h2><div class="chars" id="chars"></div></section>
+  <section>
+    <h2>내 캐릭터 넣기</h2>
+    <div class="cuts" id="cuts"></div>
+    <p class="hint">배경이 투명한 PNG를 올려 주세요. 캔버스 위로 끌어다 놓아도 돼요.</p>
+  </section>
+  <section><h2>스티커</h2><div class="stk" id="stk"></div></section>
+  <section id="sel" class="off">
+    <h2>선택한 이미지</h2>
+    <div class="row"><button class="btn" id="bFlip">좌우반전</button><button class="btn" id="bOrder">뷰버 앞으로</button></div>
+    <div class="row" style="margin-top:6px"><button class="btn" id="bReset">원래대로</button><button class="btn" id="bDel">삭제</button></div>
+    <p class="hint">드래그 이동 · 모서리 크기 조절(Shift 자유 비율) · 변 늘리기 · 상자 바깥을 끌어 회전(Shift 15°)</p>
+  </section>
+  <section>
+    <h2>색상</h2>
+    <div class="color"><input type="color" id="cellColor" value="#ececf0"><span>컷 배경</span><label><input type="checkbox" id="cellClear"> 투명</label></div>
+  </section>
+  <section class="row"><button class="btn red" id="clear" style="padding:13px 0">초기화</button><button class="btn dark" id="save" style="padding:13px 0;flex:2">이미지 저장</button></section>
+</aside>
+<input type="file" id="file" accept="image/png,image/webp,image/*" hidden>
+<script src="assets/index.js"></script>
+<script src="assets/stickers.js"></script>
+<script>
+const W = NECUT_W, H = NECUT_H, CW = W * 2;           // 스트립 + 오른쪽 패널
+const CELLS = NECUT_CELLS, RAD = NECUT_RAD;
+const cv = document.getElementById('cv'), ui = document.getElementById('ui'), wrap = document.getElementById('wrap');
+const ctx = cv.getContext('2d'), uctx = ui.getContext('2d');
+cv.width = ui.width = CW; cv.height = ui.height = H;
+const $ = id => document.getElementById(id);
+
+let cur = null, base = {frame: null, chars: null, panel: null}, layers = [], sel = null, pendingCut = 0;
+const imgCache = {};
+function loadImg(src) { return new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; }); }
+function loadScript(src) { return new Promise((r, j) => { const s = document.createElement('script'); s.src = src; s.onload = r; s.onerror = j; document.head.appendChild(s); }); }
+
+// ---------- 레이아웃 ----------
+function fit() {
+  const st = $('stage').getBoundingClientRect();
+  const s = Math.min((st.width - 40) / CW, (st.height - 40) / H, 1);
+  wrap.style.width = CW * s + 'px'; wrap.style.height = H * s + 'px';
+}
+window.addEventListener('resize', () => { fit(); });
+
+// ---------- 프레임 선택 ----------
+async function pick(id) {
+  if (!window.NECUT_ASSETS || !NECUT_ASSETS[id]) await loadScript(`assets/${id}.js`);
+  const a = NECUT_ASSETS[id];
+  [base.frame, base.chars, base.panel] = await Promise.all([loadImg(a.frame), loadImg(a.chars), loadImg(a.panel)]);
+  cur = id; layers = layers.filter(l => l.cut === -1 ? true : true); sel = null;
+  document.querySelectorAll('.chars button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+  emptySide = null; draw();
+}
+NECUT_META.forEach(m => {
+  const b = document.createElement('button'); b.dataset.id = m.id; b.title = m.name;
+  b.innerHTML = `<img src="${m.thumb}" alt="${m.name}">`; b.onclick = () => pick(m.id); $('chars').appendChild(b);
+});
+
+// ---------- 컷 버튼 / 업로드 ----------
+for (let i = 0; i < 4; i++) {
+  const b = document.createElement('button'); b.className = 'btn'; b.textContent = `${i + 1}컷 +`;
+  b.onclick = () => { pendingCut = i; $('file').click(); }; $('cuts').appendChild(b);
+}
+$('file').onchange = e => { const f = e.target.files[0]; if (f) addFile(f, pendingCut); e.target.value = ''; };
+
+async function addFile(f, cut) {
+  const url = URL.createObjectURL(f); const img = await loadImg(url);
+  const t = trimmed(img); addLayer(t, cut);
+}
+function trimmed(img) {   // 투명 여백 자르기
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height).data; let l = c.width, r = -1, t = c.height, b = -1;
+  for (let y = 0; y < c.height; y += 2) for (let xx = 0; xx < c.width; xx += 2) if (d[(y * c.width + xx) * 4 + 3] > 20) { if (xx < l) l = xx; if (xx > r) r = xx; if (y < t) t = y; if (y > b) b = y; }
+  if (r < 0) return img;
+  const o = document.createElement('canvas'); o.width = r - l + 2; o.height = b - t + 2;
+  o.getContext('2d').drawImage(img, -l, -t); return o;
+}
+let emptySide = null;
+function sideOf(cut) {  // 뷰버가 덜 차지한 쪽
+  if (!base.chars) return .72;
+  if (!emptySide) {
+    emptySide = []; const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.drawImage(base.chars, 0, 0);
+    for (const [x0, y0, x1, y1] of CELLS) {
+      const d = x.getImageData(x0, y0, x1 - x0, y1 - y0).data, w = x1 - x0; let L = 0, R = 0;
+      for (let i = 3; i < d.length; i += 16) { const px = ((i - 3) / 4) % w; if (d[i] > 40) (px < w / 2 ? L++ : R++); }
+      emptySide.push(L <= R ? .28 : .72);
+    }
+  }
+  return emptySide[cut];
+}
+function addLayer(img, cut, opts = {}) {
+  const iw = img.width, ih = img.height; let L;
+  if (cut >= 0) {
+    const [x0, y0, x1, y1] = CELLS[cut], ch = y1 - y0, s = ch * .86 / ih;
+    L = {img, iw, ih, cut, sx: s, sy: s, rot: 0, flip: false, front: false, cx: x0 + (x1 - x0) * sideOf(cut), cy: y1 - ih * s / 2};
+  } else {
+    const s = opts.size ? opts.size / Math.max(iw, ih) : 1;
+    L = {img, iw, ih, cut: -1, sx: s, sy: s, rot: opts.rot || 0, flip: false, front: true, cx: opts.x ?? CW / 4, cy: opts.y ?? H / 2};
+  }
+  L.init = {...L}; layers.push(L); sel = L; draw();
+}
+
+// ---------- 스티커 ----------
+NECUT_STICKERS.forEach(src => {
+  const b = document.createElement('button'); b.innerHTML = `<img src="${src}">`;
+  b.onclick = async () => {
+    const img = await loadImg(src); const c = sel && sel.cut >= 0 ? CELLS[sel.cut] : CELLS[1];
+    addLayer(img, -1, {size: 150, x: c[2] - 40, y: c[1] + 60, rot: (Math.random() - .5) * .4});
+  };
+  $('stk').appendChild(b);
+});
+
+// ---------- 그리기 ----------
+function rr(c, x0, y0, x1, y1, r) { c.beginPath(); c.roundRect ? c.roundRect(x0, y0, x1 - x0, y1 - y0, r) : c.rect(x0, y0, x1 - x0, y1 - y0); }
+function drawLayer(c, L) {
+  c.save(); c.translate(L.cx, L.cy); c.rotate(L.rot); c.scale((L.flip ? -1 : 1) * L.sx, L.sy);
+  c.drawImage(L.img, -L.iw / 2, -L.ih / 2); c.restore();
+}
+function render(c) {
+  c.clearRect(0, 0, CW, H);
+  if (!base.frame) return;
+  if (!$('cellClear').checked) { c.fillStyle = $('cellColor').value; for (const [x0, y0, x1, y1] of CELLS) { rr(c, x0, y0, x1, y1, RAD); c.fill(); } }
+  const inCut = (front) => { for (const L of layers) if (L.cut >= 0 && L.front === front) { c.save(); const [x0, y0, x1, y1] = CELLS[L.cut]; rr(c, x0, y0, x1, y1, RAD); c.clip(); drawLayer(c, L); c.restore(); } };
+  inCut(false);
+  c.drawImage(base.chars, 0, 0, W, H);
+  inCut(true);
+  c.drawImage(base.frame, 0, 0, W, H); c.drawImage(base.panel, W, 0, W, H);
+  for (const L of layers) if (L.cut === -1) drawLayer(c, L);
+}
+function corners(L) {
+  const hw = L.iw * L.sx / 2, hh = L.ih * L.sy / 2, c = Math.cos(L.rot), s = Math.sin(L.rot);
+  const P = (lx, ly) => [L.cx + lx * c - ly * s, L.cy + lx * s + ly * c];
+  return {hw, hh, P};
+}
+const HANDLES = [[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
+function scale() { return wrap.getBoundingClientRect().width / CW; }
+function drawUI() {
+  uctx.clearRect(0, 0, CW, H);
+  $('sel').classList.toggle('off', !sel);
+  if (!sel) return;
+  $('bOrder').textContent = sel.cut === -1 ? '스티커' : (sel.front ? '뷰버 뒤로' : '뷰버 앞으로');
+  $('bOrder').disabled = sel.cut === -1;
+  const {hw, hh, P} = corners(sel), k = 1 / scale();
+  uctx.save(); uctx.lineWidth = 1.5 * k; uctx.strokeStyle = '#1d8cff';
+  uctx.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([a, b], i) => { const p = P(a * hw, b * hh); i ? uctx.lineTo(...p) : uctx.moveTo(...p); }); uctx.closePath(); uctx.stroke();
+  const hs = 9 * k; uctx.fillStyle = '#fff';
+  for (const [a, b] of HANDLES) { const [x, y] = P(a * hw, b * hh); uctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); uctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs); }
+  uctx.restore();
+}
+function draw() { render(ctx); drawUI(); }
+
+// ---------- 자유변형 ----------
+function pt(e) { const r = ui.getBoundingClientRect(); return [(e.clientX - r.left) * CW / r.width, (e.clientY - r.top) * H / r.height]; }
+function toLocal(L, x, y) { const dx = x - L.cx, dy = y - L.cy, c = Math.cos(-L.rot), s = Math.sin(-L.rot); return [dx * c - dy * s, dx * s + dy * c]; }
+function hitHandle(L, x, y) {
+  const {hw, hh, P} = corners(L), tol = 14 / scale();
+  for (const [a, b] of HANDLES) { const [px, py] = P(a * hw, b * hh); if (Math.abs(x - px) < tol && Math.abs(y - py) < tol) return {type: 'scale', a, b}; }
+  const [lx, ly] = toLocal(L, x, y);
+  if (Math.abs(lx) <= hw && Math.abs(ly) <= hh) return {type: 'move'};
+  if (Math.abs(lx) <= hw + 46 / scale() && Math.abs(ly) <= hh + 46 / scale()) return {type: 'rotate'};
+  return null;
+}
+function hitLayer(x, y) {
+  const order = [...layers.filter(l => l.cut === -1), ...layers.filter(l => l.cut >= 0 && l.front), ...layers.filter(l => l.cut >= 0 && !l.front)];
+  for (let i = order.length - 1; i >= 0; i--) { /* 스티커 > 앞 > 뒤, 같은 그룹에선 나중 것 우선 */ }
+  const groups = [layers.filter(l => l.cut === -1), layers.filter(l => l.cut >= 0 && l.front), layers.filter(l => l.cut >= 0 && !l.front)];
+  for (const g of groups) for (let i = g.length - 1; i >= 0; i--) { const L = g[i], [lx, ly] = toLocal(L, x, y); if (Math.abs(lx) <= L.iw * L.sx / 2 && Math.abs(ly) <= L.ih * L.sy / 2) return L; }
+  return null;
+}
+let drag = null;
+ui.addEventListener('pointerdown', e => {
+  const [x, y] = pt(e); let h = sel && hitHandle(sel, x, y);
+  if (!h || h.type === 'rotate' && hitLayer(x, y) && hitLayer(x, y) !== sel) { const L = hitLayer(x, y); sel = L; h = L ? {type: 'move'} : null; }
+  if (!h) { sel = null; drawUI(); return; }
+  drag = {h, x, y, L: {...sel}, ang: Math.atan2(y - sel.cy, x - sel.cx)};
+  ui.setPointerCapture(e.pointerId); drawUI();
+});
+ui.addEventListener('pointermove', e => {
+  const [x, y] = pt(e);
+  if (!drag) { const h = sel && hitHandle(sel, x, y); ui.style.cursor = !h ? 'default' : h.type === 'move' ? 'move' : h.type === 'rotate' ? 'alias' : (h.a && h.b ? (h.a * h.b > 0 ? 'nwse-resize' : 'nesw-resize') : h.a ? 'ew-resize' : 'ns-resize'); return; }
+  const L = sel, s0 = drag.L;
+  if (drag.h.type === 'move') { L.cx = s0.cx + x - drag.x; L.cy = s0.cy + y - drag.y; }
+  else if (drag.h.type === 'rotate') {
+    let r = s0.rot + Math.atan2(y - s0.cy, x - s0.cx) - drag.ang;
+    if (e.shiftKey) r = Math.round(r / (Math.PI / 12)) * (Math.PI / 12); L.rot = r;
+  } else {
+    const {a, b} = drag.h, hw0 = s0.iw * s0.sx / 2, hh0 = s0.ih * s0.sy / 2;
+    const [px, py] = toLocal(s0, x, y), Ax = -a * hw0, Ay = -b * hh0;   // 반대편 고정
+    let nw = a ? Math.max(8, Math.abs(px - Ax)) : hw0 * 2, nh = b ? Math.max(8, Math.abs(py - Ay)) : hh0 * 2;
+    if (a && b && !e.shiftKey) { const k = Math.max(nw / (hw0 * 2), nh / (hh0 * 2)); nw = hw0 * 2 * k; nh = hh0 * 2 * k; }
+    L.sx = nw / s0.iw; L.sy = nh / s0.ih;
+    const lcx = a ? Ax + a * nw / 2 : 0, lcy = b ? Ay + b * nh / 2 : 0, c = Math.cos(s0.rot), s = Math.sin(s0.rot);
+    L.cx = s0.cx + lcx * c - lcy * s; L.cy = s0.cy + lcx * s + lcy * c;
+  }
+  draw();
+});
+ui.addEventListener('pointerup', () => { drag = null; });
+window.addEventListener('keydown', e => {
+  if (!sel || /INPUT/.test(document.activeElement.tagName)) return;
+  const d = e.shiftKey ? 10 : 1;
+  if (e.key === 'Delete' || e.key === 'Backspace') { layers = layers.filter(l => l !== sel); sel = null; draw(); e.preventDefault(); }
+  const m = {ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d]}[e.key];
+  if (m) { sel.cx += m[0]; sel.cy += m[1]; draw(); e.preventDefault(); }
+});
+
+// ---------- 버튼 ----------
+$('bFlip').onclick = () => { if (sel) { sel.flip = !sel.flip; draw(); } };
+$('bOrder').onclick = () => { if (sel && sel.cut >= 0) { sel.front = !sel.front; draw(); } };
+$('bDel').onclick = () => { if (sel) { layers = layers.filter(l => l !== sel); sel = null; draw(); } };
+$('bReset').onclick = () => { if (sel) { Object.assign(sel, {...sel.init, init: sel.init}); draw(); } };
+['cellColor', 'cellClear'].forEach(id => $(id).addEventListener('input', draw));
+
+// ---------- 끌어다 놓기 ----------
+['dragenter', 'dragover'].forEach(t => wrap.addEventListener(t, e => { e.preventDefault(); $('drop').style.display = 'block'; }));
+['dragleave', 'drop'].forEach(t => wrap.addEventListener(t, e => { e.preventDefault(); $('drop').style.display = 'none'; }));
+wrap.addEventListener('drop', e => {
+  const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image')); if (!f) return;
+  const [x, y] = pt(e); let cut = CELLS.findIndex(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  if (cut < 0) cut = CELLS.reduce((bi, c, i) => Math.abs((c[1] + c[3]) / 2 - y) < Math.abs((CELLS[bi][1] + CELLS[bi][3]) / 2 - y) ? i : bi, 0);
+  addFile(f, cut);
+});
+
+// ---------- 초기화 ----------
+$('clear').onclick = () => {
+  if (!layers.length || confirm('추가한 이미지와 스티커를 모두 지울까요?')) {
+    layers = []; sel = null; $('cellColor').value = '#ececf0'; $('cellClear').checked = false; draw();
+  }
+};
+
+// ---------- 저장 ----------
+$('save').onclick = () => {
+  const c = document.createElement('canvas'); c.width = CW; c.height = H; render(c.getContext('2d'));
+  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `VUEB_네컷_${(NECUT_META.find(m => m.id === cur) || {}).name || ''}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); }, 'image/png');
+};
+
+fit(); pick(NECUT_META[0].id);
+</script>
+</body>
+</html>
